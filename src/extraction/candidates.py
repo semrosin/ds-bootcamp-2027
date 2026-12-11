@@ -1,6 +1,8 @@
 """Find price candidates without changing the text of the buyer's messages."""
 
 import re
+from bisect import bisect_right
+from collections import defaultdict
 from decimal import Decimal
 
 from src.domain import Candidate, Message
@@ -17,6 +19,7 @@ from .amounts import (
 PLACEHOLDER = re.compile(r"<[A-Z_]+(?:-#\d+)?>|\\u[dD][89a-fA-F][0-9a-fA-F]{2}")
 NON_PRICE_TOKEN = re.compile(rf"{PLACEHOLDER.pattern}|(?<!\d)(?:[01]?\d|2[0-3]):[0-5]\d(?!\d)")
 RANGE = re.compile(rf"{HORIZONTAL}*(?:[-–—…]|\.\.\.|до){HORIZONTAL}*", re.IGNORECASE)
+OFFER_TOKEN = re.compile(r"\w+")
 REVERSE_THOUSANDS = re.compile(
     rf"\bтысяч(?:а|и)?{HORIZONTAL}+(?P<number>\d{{1,3}}(?:[.,]\d+)?)(?!\w|[.,]\d)",
     re.IGNORECASE,
@@ -178,11 +181,70 @@ def amount_candidates(
     return candidates
 
 
+def prefer_proposal_amounts(text: str, candidates: list[Candidate]) -> list[Candidate]:
+    """Keep distinct offers and prefer the amounts linked to nearby proposal words."""
+    if not any(c.offer_before and c.offer_after for c in candidates):
+        return candidates
+
+    mentions: dict[int, Candidate] = {}
+    for candidate in candidates:
+        if candidate.excluded or is_past_price(candidate):
+            continue
+        previous = mentions.get(candidate.start)
+        if previous is None or candidate.end > previous.end:
+            mentions[candidate.start] = candidate
+    if len(mentions) < 2:
+        return candidates
+
+    masked = mask_non_prices(text)
+    boundaries = [match.start() for match in CLAUSE_BOUNDARY.finditer(masked)]
+    clauses: dict[int, list[Candidate]] = defaultdict(list)
+    for candidate in mentions.values():
+        clauses[bisect_right(boundaries, candidate.start)].append(candidate)
+    anchors: dict[int, list[tuple[int, int]]] = defaultdict(list)
+    for token in OFFER_TOKEN.finditer(masked):
+        if not token.group().isdigit() and OFFER_AFTER.match(masked[token.start() :]):
+            anchors[bisect_right(boundaries, token.start())].append(token.span())
+
+    distant = set()
+    for clause, amounts in clauses.items():
+        starts = {candidate.start for candidate in amounts}
+        direct = {
+            candidate.start
+            for candidate in candidates
+            if candidate.start in starts and candidate.offer_before and candidate.offer_after
+        }
+        if len(amounts) < 2 or not direct:
+            continue
+        linked = set()
+        for start, end in anchors[clause]:
+            distances = {}
+            for candidate in amounts:
+                if candidate.end <= start:
+                    gap = masked[candidate.end : start]
+                elif candidate.start >= end:
+                    gap = masked[end : candidate.start]
+                else:
+                    continue
+                distances[candidate.start] = len(OFFER_TOKEN.findall(gap))
+            if distances:
+                nearest = min(distances.values())
+                linked.update(
+                    offset for offset, distance in distances.items() if distance == nearest
+                )
+        if direct & linked:
+            distant.update(starts - linked)
+    return [
+        c for c in candidates if c.start not in distant or c.unit or c.offer_before or c.offer_after
+    ]
+
+
 def extract_candidates(
     messages: tuple[Message, ...],
     *,
     include_words: bool = True,
     include_reverse_thousands: bool = False,
+    prefer_offer_nearby: bool = False,
 ) -> list[Candidate]:
     def parse(index: int) -> list[Candidate]:
         text = messages[index].text
@@ -194,7 +256,7 @@ def extract_candidates(
             include_words,
             include_reverse_thousands=include_reverse_thousands,
         )
-        return found
+        return prefer_proposal_amounts(text, found) if prefer_offer_nearby else found
 
     candidates = []
     for index, message in enumerate(messages):

@@ -130,12 +130,14 @@ def prepare(
     rows: list[Dialogue],
     *,
     include_reverse_thousands: bool = False,
+    prefer_offer_nearby: bool = False,
 ) -> list[PreparedDialogue]:
     prepared = []
     for row in rows:
         candidates = extract_candidates(
             row.messages,
             include_reverse_thousands=include_reverse_thousands,
+            prefer_offer_nearby=prefer_offer_nearby,
         )
         features = dialogue_features(row.vertical, row.messages, candidates)
         prepared.append(PreparedDialogue(row, candidates, features))
