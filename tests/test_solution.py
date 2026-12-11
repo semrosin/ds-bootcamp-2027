@@ -1,6 +1,11 @@
+import csv
 import unittest
+from pathlib import Path
+from tempfile import TemporaryDirectory
 
-from src.domain import Message
+from src.data.io import write_submission
+from src.data.splits import split_validation_for_audit, training_folds
+from src.domain import Dialogue, Message
 from src.extraction.candidates import extract_candidates
 from src.extraction.ranking import predict_rules, select_price
 
@@ -23,3 +28,30 @@ class SolutionTests(unittest.TestCase):
         self.assertEqual(select_price(candidates, scores, 0.5), "13000")
         self.assertEqual(select_price(candidates, scores, 0.5, score_margin=0.06), "12,5к")
         self.assertEqual(select_price(candidates, scores, 0.99), "NONE")
+
+    def test_splits_cover_each_dialogue_once(self):
+        rows = [Dialogue(str(i), "Goods", (), "5" if i < 6 else "NONE") for i in range(12)]
+        for split in (training_folds, split_validation_for_audit):
+            with self.subTest(split=split.__name__):
+                parts = split(rows)
+                self.assertGreater(len(parts), 1)
+                self.assertTrue(all(parts))
+                self.assertCountEqual([row for part in parts for row in part], rows)
+
+    def test_submission_preserves_ids_and_quotes_commas(self):
+        rows = [
+            Dialogue("007", "Goods", (Message(False, "За 12,5к"),)),
+            Dialogue("008", "Goods", ()),
+        ]
+        with TemporaryDirectory() as directory:
+            output = Path(directory) / "answer.csv"
+            write_submission(output, rows, {"007": "12,5к", "008": "NONE"})
+            with output.open(encoding="utf-8", newline="") as handle:
+                self.assertEqual(
+                    list(csv.reader(handle)),
+                    [["chat_id", "target_price"], ["007", "12,5к"], ["008", "NONE"]],
+                )
+            with self.assertRaises(ValueError):
+                write_submission(output, rows, {"007": "12,5к", "8": "NONE"})
+            with self.assertRaises(ValueError):
+                write_submission(output, rows, {"007": "12500", "008": "NONE"})

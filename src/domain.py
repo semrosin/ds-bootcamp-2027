@@ -4,12 +4,21 @@ from dataclasses import dataclass
 from decimal import Decimal
 
 NONE = "NONE"
+VERTICALS = ("Goods", "Transport", "Realty", "Services")
 
 
 @dataclass(frozen=True, slots=True)
 class Message:
     side: bool
     text: str
+
+
+@dataclass(frozen=True, slots=True)
+class Dialogue:
+    chat_id: str
+    vertical: str
+    messages: tuple[Message, ...]
+    target: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
