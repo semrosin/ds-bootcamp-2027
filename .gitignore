@@ -221,3 +221,10 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# Local task data and generated predictions
+/data/
+train.csv
+val.csv
+test.csv
+answer.csv
