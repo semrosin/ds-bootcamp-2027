@@ -8,11 +8,16 @@ from decimal import Decimal
 from src.domain import Candidate, Message
 
 from .amounts import (
+    CASH_AFTER,
     EXCLUDE_AFTER,
+    EXPLICIT_MILLION_END,
+    GROUPED_MILLION_TAIL,
     HORIZONTAL,
+    SHORT_MILLION_TAIL,
     Amount,
     comparable_range_values,
     find_amounts,
+    number_value,
     with_units,
 )
 
@@ -241,6 +246,63 @@ def prefer_proposal_amounts(text: str, candidates: list[Candidate]) -> list[Cand
     ]
 
 
+def compose_million_candidates(
+    source: str,
+    candidates: list[Candidate],
+    include_words: bool,
+) -> list[Candidate]:
+    prefixes = [c for c in candidates if EXPLICIT_MILLION_END.search(c.text) and not c.excluded]
+    if not prefixes:
+        return []
+    text = mask_non_prices(source)
+    existing = {(c.start, c.end) for c in candidates}
+    additions = []
+    for candidate in prefixes:
+        prefix = find_amounts(candidate.text, include_words)
+        if len(prefix) != 1 or prefix[0].value <= 0 or prefix[0].value % 1_000_000:
+            continue
+        grouped = GROUPED_MILLION_TAIL.match(text, candidate.end)
+        short = SHORT_MILLION_TAIL.match(text, candidate.end)
+        if grouped:
+            tail_end = grouped.end()
+            tail_value = number_value(grouped[1], has_scale=False)
+        elif short:
+            tail_end = short.end()
+            tail_value = Decimal(short["number"]) * 1_000
+            after = text[tail_end:]
+            clause = CLAUSE_BOUNDARY.split(after, maxsplit=1)[0].strip()
+            if not (
+                short["scale"] or not clause or OFFER_AFTER.match(after) or CASH_AFTER.match(after)
+            ):
+                continue
+        else:
+            continue
+        if not 0 < tail_value < 1_000_000 or EXCLUDE_AFTER.match(text[tail_end:]):
+            continue
+        amount = with_units(
+            text,
+            candidate.start,
+            tail_end,
+            prefix[0].value + tail_value,
+            candidate.kind,
+            1_000_000,
+        )
+        units = prefix[0].unit
+        if amount.unit != "scale_words":
+            units = f"{units} {amount.unit}".strip()
+        composed = Amount(
+            amount.start, amount.ends, amount.value, amount.kind, units, amount.multiplier
+        )
+        for variant in amount_candidates(
+            source, text, candidate.message, candidate.market_before, [composed]
+        ):
+            key = variant.start, variant.end
+            if key not in existing:
+                additions.append(variant)
+                existing.add(key)
+    return additions
+
+
 def extract_candidates(
     messages: tuple[Message, ...],
     *,
@@ -269,6 +331,7 @@ def extract_candidates(
         offers = parse(index)
         if include_extended_formats:
             extended = parse(index, extended=True)
+            extended.extend(compose_million_candidates(message.text, extended, include_words))
             # Keep the original features when both parsers find the same span.
             existing = {(c.start, c.end) for c in offers}
             additions = [c for c in extended if (c.start, c.end) not in existing]

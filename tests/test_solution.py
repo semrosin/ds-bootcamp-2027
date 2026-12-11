@@ -46,6 +46,27 @@ class SolutionTests(unittest.TestCase):
                 candidates = extract_candidates((Message(False, text),))
                 self.assertEqual(predict_rules(candidates), expected)
 
+    def test_extended_amounts_keep_the_original_span_and_value(self):
+        for text, span, value in (
+            ("Хотелось бы в тысяч 5 уложиться", "тысяч 5", 5_000),
+            ("Бюджет 25тыщ", "25тыщ", 25_000),
+            ("За 42 тыс.руб отдадите?", "42 тыс.руб", 42_000),
+            ("За 1 миллион 600 тысяч готов забрать", "1 миллион 600 тысяч", 1_600_000),
+            ("Мой бюджет на покупку 1 млн 80", "1 млн 80", 1_080_000),
+            ("За 5 млн 500.000 заберу", "5 млн 500.000", 5_500_000),
+            ("Готов купить за 1 млн 200 км не проблема", "1 млн", 1_000_000),
+        ):
+            with self.subTest(text=text):
+                candidates = extract_candidates(
+                    (Message(False, text),),
+                    include_reverse_thousands=True,
+                    prefer_offer_nearby=True,
+                    include_extended_formats=True,
+                )
+                self.assertIn((span, value), [(c.text, c.value) for c in candidates])
+                for candidate in candidates:
+                    self.assertEqual(candidate.text, text[candidate.start : candidate.end])
+
     def test_highest_price_must_pass_the_score_cutoff(self):
         messages = (Message(False, "За 12,5к куплю"), Message(False, "Готов за 13000"))
         candidates = extract_candidates(messages)

@@ -37,6 +37,18 @@ WORD_MILLION_TAIL = re.compile(
     rf"{HORIZONTAL}+(\d{{1,3}})(?:{HORIZONTAL}*(?:тыс\.?|[ткk]))?(?![.,]\d|\w)",
     re.IGNORECASE,
 )
+EXPLICIT_MILLION_END = re.compile(
+    r"(?<![а-яё])(?:млн\.?|миллион[а-яё]*|мил\.?|лям(?:а|ов)?)$", re.IGNORECASE
+)
+GROUPED_MILLION_TAIL = re.compile(
+    rf"{HORIZONTAL}+(\d{{1,3}}(?:{THOUSANDS_SEPARATOR}|[.,])\d{{3}})(?![.,]\d|\w)",
+)
+SHORT_MILLION_TAIL = re.compile(
+    rf"{HORIZONTAL}+(?P<number>\d{{1,3}})"
+    rf"(?P<scale>{HORIZONTAL}*(?:тысяч[а-яё]*|тыс\.?|тыщ(?:а|и|у)?|[кkт]))?(?![.,]\d|\w)",
+    re.IGNORECASE,
+)
+CASH_AFTER = re.compile(r"^\s*(?:наличн\w*|налом|на руки|с доставкой)\b", re.IGNORECASE)
 CURRENCY = re.compile(
     rf"{HORIZONTAL}*(?P<unit>{RUBLE_WORD}\.?|рэ|р\.?"
     r"|евро|доллар[а-яё]*|[₽$€₸])(?![а-яёa-z])",
