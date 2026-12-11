@@ -54,6 +54,7 @@ def prepare_for_prediction(rows: list[Dialogue]) -> list[PreparedDialogue]:
         rows,
         include_reverse_thousands=True,
         prefer_offer_nearby=True,
+        include_extended_formats=True,
     )
 
 

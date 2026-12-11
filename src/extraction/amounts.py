@@ -6,26 +6,43 @@ from decimal import Decimal
 
 HORIZONTAL = r"[ \t\u00a0\u202f]"
 THOUSANDS_SEPARATOR = r"[ \t\u00a0\u202f'’ʼ]"
-NUMBER = re.compile(
-    rf"(?:(?<!\w)|(?<=\bза)|(?<=\bдо))(?:\d{{1,3}}(?:{THOUSANDS_SEPARATOR}\d{{3}})+(?:[.,]\d+)?"
-    r"|\d{1,3}(?:[.,]\d{3}){2,}|\d+(?:[.,]\d+)?)(?!\d)",
-    re.IGNORECASE,
-)
+
+
+def numeric_pattern(first_group: str) -> re.Pattern[str]:
+    return re.compile(
+        rf"(?:(?<!\w)|(?<=\bза)|(?<=\bдо))(?:{first_group}(?:{THOUSANDS_SEPARATOR}\d{{3}})+(?:[.,]\d+)?"
+        r"|\d{1,3}(?:[.,]\d{3}){2,}|\d+(?:[.,]\d+)?)(?!\d)",
+        re.IGNORECASE,
+    )
+
+
+NUMBER = numeric_pattern(r"\d{1,3}")
+EXTENDED_NUMBER = numeric_pattern(r"\d+")
 THOUSANDS_GROUP = re.compile(r"[1-9]\d{0,2}[.,]\d{3}")
-SCALE = re.compile(
-    rf"{HORIZONTAL}*(?P<unit>т\.?{HORIZONTAL}*р\.?|тысяч[а-яё]*|тыс\.?"
+SCALE_UNITS = (
+    rf"т\.?{HORIZONTAL}*р\.?|тысяч[а-яё]*|тыс\.?"
     rf"|млрд\.?|млн\.?|миллион[а-яё]*|миллиард[а-яё]*|мил\.?|лям(?:а|ов)?"
-    rf"|(?<=\d)мл\.?|(?<=\d)м(?={HORIZONTAL}+\d{{3}}(?!\d))|[кk]|т\.?)(?!\w)",
+    rf"|(?<=\d)мл\.?|(?<=\d)м(?={HORIZONTAL}+\d{{3}}(?!\d))|[кk]|т\.?"
+)
+SCALE = re.compile(rf"{HORIZONTAL}*(?P<unit>{SCALE_UNITS})(?!\w)", re.IGNORECASE)
+RUBLE_WORD = r"руб(?:л(?:ь|я|ей|ем|ю|ях|ями|ям))?"
+EXTENDED_SCALE = re.compile(
+    rf"{HORIZONTAL}*(?P<unit>{SCALE_UNITS}|тыщ(?:а|и|у)?)(?:(?!\w)|(?={RUBLE_WORD}\b))",
     re.IGNORECASE,
 )
 MILLION_TAIL = re.compile(
     rf"{HORIZONTAL}+(\d{{3}})(?:{HORIZONTAL}*(?:тыс\.?|[ткk]))?(?!\w)", re.IGNORECASE
 )
+WORD_MILLION_TAIL = re.compile(
+    rf"{HORIZONTAL}+(\d{{1,3}})(?:{HORIZONTAL}*(?:тыс\.?|[ткk]))?(?![.,]\d|\w)",
+    re.IGNORECASE,
+)
 CURRENCY = re.compile(
-    rf"{HORIZONTAL}*(?P<unit>руб(?:л(?:ь|я|ей|ем|ю|ях|ями|ям))?\.?|рэ|р\.?"
+    rf"{HORIZONTAL}*(?P<unit>{RUBLE_WORD}\.?|рэ|р\.?"
     r"|евро|доллар[а-яё]*|[₽$€₸])(?![а-яёa-z])",
     re.IGNORECASE,
 )
+MONTHLY_DOT = re.compile(r"/\s*мес\.$", re.IGNORECASE)
 PREFIX_CURRENCY = re.compile(rf"[₽$€₸]{HORIZONTAL}*$")
 PAYMENT_TERMS = re.compile(
     rf"(?:{HORIZONTAL}+(?:в|за){HORIZONTAL}+месяц|{HORIZONTAL}*/{HORIZONTAL}*мес\.?"
@@ -129,11 +146,21 @@ def scale_value(unit: str) -> int:
 
 
 def with_units(
-    text: str, start: int, end: int, value: Decimal, kind: str, multiplier: int = 1
+    text: str,
+    start: int,
+    end: int,
+    value: Decimal,
+    kind: str,
+    multiplier: int = 1,
+    *,
+    extended_formats: bool = False,
 ) -> Amount:
+    original_end = end
+    word_million = multiplier == 1_000_000
     ends = {end}
     units = []
-    scale = SCALE.match(text, end) if multiplier == 1 else None
+    scale_pattern = EXTENDED_SCALE if extended_formats else SCALE
+    scale = scale_pattern.match(text, end) if multiplier == 1 else None
     if scale:
         unit = scale["unit"].lower()
         multiplier = scale_value(unit)
@@ -167,8 +194,15 @@ def with_units(
     if payment_terms:
         ends.add(payment_terms.end())
         units.append(payment_terms.group().strip().lower())
+        if extended_formats and MONTHLY_DOT.search(payment_terms.group()):
+            ends.add(payment_terms.end() - 1)
     if not units and multiplier != 1:
         units.append("scale_words")
+    if extended_formats and word_million and max(ends) == original_end:
+        tail = WORD_MILLION_TAIL.match(text, original_end)
+        if tail and not EXCLUDE_AFTER.match(text[tail.end() :]):
+            value += Decimal(tail[1]) * 1_000
+            ends.update((tail.end(1), tail.end()))
 
     return Amount(start, tuple(sorted(ends)), value, kind, " ".join(units), multiplier)
 
@@ -186,7 +220,7 @@ def word_value(tokens: list[str]) -> tuple[Decimal, int]:
     return total + current, multiplier
 
 
-def word_amounts(text: str) -> list[Amount]:
+def word_amounts(text: str, *, extended_formats: bool = False) -> list[Amount]:
     amounts = []
     tokens = list(WORD.finditer(text))
     index = 0
@@ -210,23 +244,39 @@ def word_amounts(text: str) -> list[Amount]:
             last = next_token
             index += 1
         value, multiplier = word_value(words)
-        amounts.append(with_units(text, first.start(), last.end(), value, "words", multiplier))
+        amounts.append(
+            with_units(
+                text,
+                first.start(),
+                last.end(),
+                value,
+                "words",
+                multiplier,
+                extended_formats=extended_formats,
+            )
+        )
     return amounts
 
 
-def find_amounts(text: str, include_words: bool) -> list[Amount]:
+def find_amounts(text: str, include_words: bool, *, extended_formats: bool = False) -> list[Amount]:
     amounts = []
-    for match in NUMBER.finditer(text):
+    number_pattern = EXTENDED_NUMBER if extended_formats else NUMBER
+    scale_pattern = EXTENDED_SCALE if extended_formats else SCALE
+    for match in number_pattern.finditer(text):
         if amounts and match.start() < amounts[-1].end:
             continue
-        value = number_value(match.group(), has_scale=bool(SCALE.match(text, match.end())))
-        amounts.append(with_units(text, match.start(), match.end(), value, "digits"))
+        value = number_value(match.group(), has_scale=bool(scale_pattern.match(text, match.end())))
+        amounts.append(
+            with_units(
+                text, match.start(), match.end(), value, "digits", extended_formats=extended_formats
+            )
+        )
     if include_words:
         # A scale after digits already belongs to that numeric amount.
         numeric_spans = [(amount.start, amount.end) for amount in amounts]
         amounts.extend(
             amount
-            for amount in word_amounts(text)
+            for amount in word_amounts(text, extended_formats=extended_formats)
             if not any(start <= amount.start < end for start, end in numeric_spans)
         )
     return sorted(amounts, key=lambda amount: amount.start)

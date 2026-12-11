@@ -75,9 +75,10 @@ def message_candidates(
     include_words: bool,
     *,
     include_reverse_thousands: bool = False,
+    extended_formats: bool = False,
 ) -> list[Candidate]:
     text = mask_non_prices(source)
-    amounts = find_amounts(text, include_words)
+    amounts = find_amounts(text, include_words, extended_formats=extended_formats)
     candidates = amount_candidates(source, text, message, market_before, amounts)
     if not include_reverse_thousands:
         return candidates
@@ -97,6 +98,7 @@ def message_candidates(
                 value,
                 "digits",
                 1_000,
+                extended_formats=extended_formats,
             )
         )
     if expanded == amounts:
@@ -245,8 +247,9 @@ def extract_candidates(
     include_words: bool = True,
     include_reverse_thousands: bool = False,
     prefer_offer_nearby: bool = False,
+    include_extended_formats: bool = False,
 ) -> list[Candidate]:
-    def parse(index: int) -> list[Candidate]:
+    def parse(index: int, *, extended: bool = False) -> list[Candidate]:
         text = messages[index].text
         market_before = index > 0 and bool(MARKET.search(messages[index - 1].text))
         found = message_candidates(
@@ -255,6 +258,7 @@ def extract_candidates(
             market_before,
             include_words,
             include_reverse_thousands=include_reverse_thousands,
+            extended_formats=extended,
         )
         return prefer_proposal_amounts(text, found) if prefer_offer_nearby else found
 
@@ -263,6 +267,14 @@ def extract_candidates(
         if message.side:
             continue
         offers = parse(index)
+        if include_extended_formats:
+            extended = parse(index, extended=True)
+            # Keep the original features when both parsers find the same span.
+            existing = {(c.start, c.end) for c in offers}
+            additions = [c for c in extended if (c.start, c.end) not in existing]
+            if additions:
+                offers.extend(additions)
+                offers.sort(key=lambda c: (c.start, c.end))
         candidates.extend(offers)
     return candidates
 
