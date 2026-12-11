@@ -50,7 +50,10 @@ def fit(cleaned: list[Dialogue]) -> PricePredictor:
 
 
 def prepare_for_prediction(rows: list[Dialogue]) -> list[PreparedDialogue]:
-    return prepare(rows)
+    return prepare(
+        rows,
+        include_reverse_thousands=True,
+    )
 
 
 def run(data_dir: Path, output: Path) -> None:

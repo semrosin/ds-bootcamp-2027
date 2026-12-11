@@ -1,6 +1,7 @@
 """Find price candidates without changing the text of the buyer's messages."""
 
 import re
+from decimal import Decimal
 
 from src.domain import Candidate, Message
 
@@ -10,11 +11,16 @@ from .amounts import (
     Amount,
     comparable_range_values,
     find_amounts,
+    with_units,
 )
 
 PLACEHOLDER = re.compile(r"<[A-Z_]+(?:-#\d+)?>|\\u[dD][89a-fA-F][0-9a-fA-F]{2}")
 NON_PRICE_TOKEN = re.compile(rf"{PLACEHOLDER.pattern}|(?<!\d)(?:[01]?\d|2[0-3]):[0-5]\d(?!\d)")
 RANGE = re.compile(rf"{HORIZONTAL}*(?:[-–—…]|\.\.\.|до){HORIZONTAL}*", re.IGNORECASE)
+REVERSE_THOUSANDS = re.compile(
+    rf"\bтысяч(?:а|и)?{HORIZONTAL}+(?P<number>\d{{1,3}}(?:[.,]\d+)?)(?!\w|[.,]\d)",
+    re.IGNORECASE,
+)
 CLAUSE_BOUNDARY = re.compile(r"[!?;\r\n]|[.,](?!\d)")
 OFFER_BEFORE = re.compile(
     r"(?:\b(?:за|до|дам|даю|могу|предложу|предлагаю|заплачу|есть)\s*[:=]?\s*"
@@ -64,10 +70,43 @@ def message_candidates(
     message: int,
     market_before: bool,
     include_words: bool,
+    *,
+    include_reverse_thousands: bool = False,
 ) -> list[Candidate]:
     text = mask_non_prices(source)
     amounts = find_amounts(text, include_words)
-    return amount_candidates(source, text, message, market_before, amounts)
+    candidates = amount_candidates(source, text, message, market_before, amounts)
+    if not include_reverse_thousands:
+        return candidates
+
+    expanded = amounts.copy()
+    for match in REVERSE_THOUSANDS.finditer(text):
+        overlapping = [a for a in expanded if a.start < match.end() and a.end > match.start()]
+        if any(a.start < match.start() or a.end > match.end() for a in overlapping):
+            continue
+        value = Decimal(match["number"].replace(",", ".")) * 1_000
+        expanded = [a for a in expanded if a not in overlapping]
+        expanded.append(
+            with_units(
+                text,
+                match.start(),
+                match.end(),
+                value,
+                "digits",
+                1_000,
+            )
+        )
+    if expanded == amounts:
+        return candidates
+
+    existing = {(c.start, c.end) for c in candidates}
+    expanded.sort(key=lambda amount: amount.start)
+    candidates.extend(
+        c
+        for c in amount_candidates(source, text, message, market_before, expanded)
+        if (c.start, c.end) not in existing and REVERSE_THOUSANDS.match(c.text)
+    )
+    return sorted(candidates, key=lambda c: (c.start, c.end))
 
 
 def amount_candidates(
@@ -143,6 +182,7 @@ def extract_candidates(
     messages: tuple[Message, ...],
     *,
     include_words: bool = True,
+    include_reverse_thousands: bool = False,
 ) -> list[Candidate]:
     def parse(index: int) -> list[Candidate]:
         text = messages[index].text
@@ -152,6 +192,7 @@ def extract_candidates(
             index,
             market_before,
             include_words,
+            include_reverse_thousands=include_reverse_thousands,
         )
         return found
 
