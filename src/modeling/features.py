@@ -118,6 +118,8 @@ def dialogue_features(
             "log_amount_mentions": math.log1p(mentions[candidate.value]),
             "log_offer_count": math.log1p(len(amounts)),
             "position": candidate.message / max(1, len(messages) - 1),
+            "left_two": " ".join(left_tokens[-2:]),
+            "right_two": " ".join(right_tokens[:2]),
         }
         context = f"{candidate.before} <сумма> {candidate.after}"
         features.append(Features(structured, DIGITS.sub("0", context), history))
