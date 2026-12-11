@@ -47,6 +47,11 @@ REJECT_BEFORE = re.compile(
 REJECT_AFTER = re.compile(
     r"^\s*(?:дорого|не\s+(?:готова?|могу|возьму|надо|подойд\w*))\b", re.IGNORECASE
 )
+PAST_FIND_OR_PURCHASE = r"(?:наш(?:[её]л|ла|ли)|купил[аи]?|покупал[аи]?)"
+PAST_PRICE_BEFORE = re.compile(rf"\b{PAST_FIND_OR_PURCHASE}(?:\s+уже)?\s+за$")
+PAST_PRICE_AFTER = re.compile(rf"^(?:я\s+)?(?:уже\s+)?{PAST_FIND_OR_PURCHASE}\b")
+PRICE_PREPOSITION = re.compile(r"\bза$")
+CONDITIONAL = re.compile(r"\bбы\b")
 
 
 def mask_non_prices(text: str) -> str:
@@ -157,3 +162,11 @@ def extract_candidates(
         offers = parse(index)
         candidates.extend(offers)
     return candidates
+
+
+def is_past_price(candidate: Candidate) -> bool:
+    before, after = candidate.before, candidate.after
+    past_transaction = PAST_PRICE_BEFORE.search(before) or (
+        PRICE_PREPOSITION.search(before) and PAST_PRICE_AFTER.match(after)
+    )
+    return bool(past_transaction and not (CONDITIONAL.search(before) or CONDITIONAL.search(after)))

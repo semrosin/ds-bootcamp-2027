@@ -2,6 +2,8 @@
 
 from src.domain import NONE, Candidate
 
+from .candidates import is_past_price
+
 
 def ranked_prices(
     candidates: list[Candidate], scores: list[float], *, score_margin: float | None = None
@@ -9,7 +11,7 @@ def ranked_prices(
     # Variants of one amount share a start offset and differ only in their ending.
     accepted = {}
     for candidate, score in zip(candidates, scores, strict=True):
-        if candidate.excluded:
+        if candidate.excluded or is_past_price(candidate):
             continue
         key = (candidate.message, candidate.start)
         if key not in accepted or (score, candidate.end) > (accepted[key][1], accepted[key][0].end):

@@ -22,6 +22,30 @@ class SolutionTests(unittest.TestCase):
         self.assertTrue(all(not messages[c.message].side for c in candidates))
         self.assertEqual(predict_rules(candidates), "13 К")
 
+    def test_price_formats_and_non_offers(self):
+        for text, expected in (
+            ("За 12,5к заберу?", "12,5к"),
+            ("Могу предложить сорок две тысячи рублей", "сорок две тысячи рублей"),
+            ("Бюджет 200\u00a0000\u00a0₽", "200\u00a0000\u00a0₽"),
+            ("Готов за 10–12 тысяч", "12 тысяч"),
+            ("Мой бюджет от 8 до 10 т.р.", "10 т.р."),
+            ("Бюджет на услугу от:\n3000", "3000"),
+            ("За 1 лям заберу, могу за 950000", "1 лям"),
+            ("За 12к заберу, доставка 500", "12к"),
+            ("С доставкой за 15000 отдадите?", "15000"),
+            ("Могу за 4000, в 18:00 подъеду", "4000"),
+            ("Уже нашёл за 900, а у вас за 800 заберу", "800"),
+            ("Не куплю за 15000, готов за 12000", "12000"),
+            ("За 12к не готов покупать", "NONE"),
+            ("Скидку 500 сделаете?", "NONE"),
+            ("Доставка за 700 возможна?", "NONE"),
+            ("Доплачу 20к при обмене", "NONE"),
+            ("Заберу 12 мая", "NONE"),
+        ):
+            with self.subTest(text=text):
+                candidates = extract_candidates((Message(False, text),))
+                self.assertEqual(predict_rules(candidates), expected)
+
     def test_highest_price_must_pass_the_score_cutoff(self):
         messages = (Message(False, "За 12,5к куплю"), Message(False, "Готов за 13000"))
         candidates = extract_candidates(messages)
