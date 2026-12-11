@@ -5,16 +5,21 @@ from dataclasses import dataclass
 from decimal import Decimal
 
 HORIZONTAL = r"[ \t\u00a0\u202f]"
+THOUSANDS_SEPARATOR = r"[ \t\u00a0\u202f'’ʼ]"
 NUMBER = re.compile(
-    rf"(?:(?<!\w)|(?<=\bза)|(?<=\bдо))(?:\d{{1,3}}(?:{HORIZONTAL}\d{{3}})+(?:[.,]\d+)?"
+    rf"(?:(?<!\w)|(?<=\bза)|(?<=\bдо))(?:\d{{1,3}}(?:{THOUSANDS_SEPARATOR}\d{{3}})+(?:[.,]\d+)?"
     r"|\d{1,3}(?:[.,]\d{3}){2,}|\d+(?:[.,]\d+)?)(?!\d)",
     re.IGNORECASE,
 )
 THOUSANDS_GROUP = re.compile(r"[1-9]\d{0,2}[.,]\d{3}")
 SCALE = re.compile(
     rf"{HORIZONTAL}*(?P<unit>т\.?{HORIZONTAL}*р\.?|тысяч[а-яё]*|тыс\.?"
-    r"|млрд\.?|млн\.?|миллион[а-яё]*|миллиард[а-яё]*|мил\.?|лям(?:а|ов)?|[кk]|т\.?)(?!\w)",
+    rf"|млрд\.?|млн\.?|миллион[а-яё]*|миллиард[а-яё]*|мил\.?|лям(?:а|ов)?"
+    rf"|(?<=\d)мл\.?|(?<=\d)м(?={HORIZONTAL}+\d{{3}}(?!\d))|[кk]|т\.?)(?!\w)",
     re.IGNORECASE,
+)
+MILLION_TAIL = re.compile(
+    rf"{HORIZONTAL}+(\d{{3}})(?:{HORIZONTAL}*(?:тыс\.?|[ткk]))?(?!\w)", re.IGNORECASE
 )
 CURRENCY = re.compile(
     rf"{HORIZONTAL}*(?P<unit>руб(?:л(?:ь|я|ей|ем|ю|ях|ями|ям))?\.?|рэ|р\.?"
@@ -22,6 +27,11 @@ CURRENCY = re.compile(
     re.IGNORECASE,
 )
 PREFIX_CURRENCY = re.compile(rf"[₽$€₸]{HORIZONTAL}*$")
+PAYMENT_TERMS = re.compile(
+    rf"(?:{HORIZONTAL}+(?:в|за){HORIZONTAL}+месяц|{HORIZONTAL}*/{HORIZONTAL}*мес\.?"
+    rf"|{HORIZONTAL}*\+{HORIZONTAL}*(?:к\.?{HORIZONTAL}*у\.?|коммунал[а-яё]*))(?!\w)",
+    re.IGNORECASE,
+)
 WORD = re.compile(r"\b[а-яё]+\b", re.IGNORECASE)
 WORD_SPACE = re.compile(rf"{HORIZONTAL}+")
 WORD_VALUES = {
@@ -102,7 +112,7 @@ class Amount:
 
 
 def number_value(raw: str, *, has_scale: bool) -> Decimal:
-    value = re.sub(HORIZONTAL, "", raw)
+    value = re.sub(THOUSANDS_SEPARATOR, "", raw)
     if value.count(".") + value.count(",") >= 2 or (
         not has_scale and THOUSANDS_GROUP.fullmatch(value)
     ):
@@ -113,7 +123,7 @@ def number_value(raw: str, *, has_scale: bool) -> Decimal:
 def scale_value(unit: str) -> int:
     if unit.startswith(("млрд", "миллиард")):
         return 1_000_000_000
-    if unit.startswith(("млн", "мил", "лям")):
+    if unit.rstrip(".") in {"м", "мл"} or unit.startswith(("млн", "мил", "лям")):
         return 1_000_000
     return 1_000
 
@@ -133,6 +143,12 @@ def with_units(
         units.append(unit)
         if unit.endswith("."):
             ends.add(end - 1)
+        if multiplier == 1_000_000 and value % multiplier == 0:
+            tail = MILLION_TAIL.match(text, end)
+            if tail and not EXCLUDE_AFTER.match(text[tail.end() :]):
+                value += Decimal(tail[1]) * 1_000
+                end = tail.end()
+                ends.update((tail.end(1), end))
 
     currency = CURRENCY.match(text, end)
     if currency:
@@ -147,6 +163,10 @@ def with_units(
     if prefix:
         start = prefix.start()
         units.insert(0, prefix.group().strip())
+    payment_terms = PAYMENT_TERMS.match(text, end)
+    if payment_terms:
+        ends.add(payment_terms.end())
+        units.append(payment_terms.group().strip().lower())
     if not units and multiplier != 1:
         units.append("scale_words")
 
@@ -197,6 +217,8 @@ def word_amounts(text: str) -> list[Amount]:
 def find_amounts(text: str, include_words: bool) -> list[Amount]:
     amounts = []
     for match in NUMBER.finditer(text):
+        if amounts and match.start() < amounts[-1].end:
+            continue
         value = number_value(match.group(), has_scale=bool(SCALE.match(text, match.end())))
         amounts.append(with_units(text, match.start(), match.end(), value, "digits"))
     if include_words:

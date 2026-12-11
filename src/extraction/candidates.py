@@ -7,10 +7,13 @@ from src.domain import Candidate, Message
 from .amounts import (
     EXCLUDE_AFTER,
     HORIZONTAL,
+    Amount,
     comparable_range_values,
     find_amounts,
 )
 
+PLACEHOLDER = re.compile(r"<[A-Z_]+(?:-#\d+)?>|\\u[dD][89a-fA-F][0-9a-fA-F]{2}")
+NON_PRICE_TOKEN = re.compile(rf"{PLACEHOLDER.pattern}|(?<!\d)(?:[01]?\d|2[0-3]):[0-5]\d(?!\d)")
 RANGE = re.compile(rf"{HORIZONTAL}*(?:[-–—…]|\.\.\.|до){HORIZONTAL}*", re.IGNORECASE)
 CLAUSE_BOUNDARY = re.compile(r"[!?;\r\n]|[.,](?!\d)")
 OFFER_BEFORE = re.compile(
@@ -19,6 +22,9 @@ OFFER_BEFORE = re.compile(
     r"|не\s+(?:больше|более|дороже|выше))"
     r"\s*(?:у меня|в районе|на|до|за|только|не больше|купить|заплатить)?\s*[:=]?\s*)$",
     re.IGNORECASE,
+)
+BUDGET_BEFORE = re.compile(
+    r"\bбюджет(?:\s+на\s+[^:?!]{1,35})?(?:\s+(?:от|до))?\s*[:=]?\s*$", re.IGNORECASE
 )
 OFFER_AFTER = re.compile(
     r"^\s*(?:с доставкой\s+|сегодня\s+|завтра\s+|не\s+)?"
@@ -43,10 +49,29 @@ REJECT_AFTER = re.compile(
 )
 
 
+def mask_non_prices(text: str) -> str:
+    """Mask placeholders and clock times without shifting source offsets."""
+    return NON_PRICE_TOKEN.sub(lambda match: "?" * len(match.group()), text)
+
+
 def message_candidates(
-    text: str, message: int, market_before: bool, include_words: bool
+    source: str,
+    message: int,
+    market_before: bool,
+    include_words: bool,
 ) -> list[Candidate]:
+    text = mask_non_prices(source)
     amounts = find_amounts(text, include_words)
+    return amount_candidates(source, text, message, market_before, amounts)
+
+
+def amount_candidates(
+    source: str,
+    text: str,
+    message: int,
+    market_before: bool,
+    amounts: list[Amount],
+) -> list[Candidate]:
     candidates = []
     index = 0
     while index < len(amounts):
@@ -67,12 +92,14 @@ def message_candidates(
                 index += 1
         index += 1
 
-        before = CLAUSE_BOUNDARY.split(text[max(0, context_start - 90) : context_start])[-1]
+        before = CLAUSE_BOUNDARY.split(text[max(0, context_start - 90) : context_start].rstrip())[
+            -1
+        ]
         after = CLAUSE_BOUNDARY.split(text[context_end : context_end + 90], maxsplit=1)[0]
         before = before.strip().lower()
         after = after.strip().lower()
         standalone = not before.strip(" :–-=") and not after.strip(" :–-=")
-        offer_before = bool(OFFER_BEFORE.search(before)) or (
+        offer_before = bool(OFFER_BEFORE.search(before) or BUDGET_BEFORE.search(before)) or (
             is_range and (before == "от" or before.endswith(" от"))
         )
         offer_after = bool(OFFER_AFTER.match(after))
@@ -88,7 +115,7 @@ def message_candidates(
                 message,
                 amount.start,
                 end,
-                text[amount.start : end],
+                source[amount.start : end],
                 value,
                 amount.kind,
                 amount.unit,
@@ -108,12 +135,25 @@ def message_candidates(
 
 
 def extract_candidates(
-    messages: tuple[Message, ...], *, include_words: bool = True
+    messages: tuple[Message, ...],
+    *,
+    include_words: bool = True,
 ) -> list[Candidate]:
+    def parse(index: int) -> list[Candidate]:
+        text = messages[index].text
+        market_before = index > 0 and bool(MARKET.search(messages[index - 1].text))
+        found = message_candidates(
+            text,
+            index,
+            market_before,
+            include_words,
+        )
+        return found
+
     candidates = []
-    market_before = False
     for index, message in enumerate(messages):
-        if not message.side:
-            candidates.extend(message_candidates(message.text, index, market_before, include_words))
-        market_before = bool(MARKET.search(message.text))
+        if message.side:
+            continue
+        offers = parse(index)
+        candidates.extend(offers)
     return candidates
