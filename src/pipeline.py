@@ -12,12 +12,14 @@ from .modeling.ensemble import Ensemble
 from .modeling.features import PreparedDialogue, prepare
 from .modeling.selection import Trial, select_trial
 from .modeling.selection import predict as select_prices
+from .review.workflow import OfferReview, fit_offer_review
 
 
 @dataclass(frozen=True, slots=True)
 class PricePredictor:
     trial: Trial
     model: Ensemble | None
+    review: OfferReview | None
 
     def predict(self, prepared: list[PreparedDialogue]) -> dict[str, str]:
         if self.model is None:
@@ -27,6 +29,10 @@ class PricePredictor:
         predictions = select_prices(
             prepared, scores, winner.thresholds, score_margin=winner.score_margin
         )
+        if self.review is not None:
+            predictions = self.review.apply(
+                predictions, prepared, scores, winner.thresholds, winner.score_margin
+            )
         return predictions
 
 
@@ -39,6 +45,7 @@ def fit(cleaned: list[Dialogue]) -> PricePredictor:
     )
     training = [item for fold in folds for item in fold]
     model = None
+    review = None
     if winner.text_weight is not None:
         start = perf_counter()
         model = Ensemble.fit(training, winner.text_weight)
@@ -46,7 +53,8 @@ def fit(cleaned: list[Dialogue]) -> PricePredictor:
             f"Refit on all {len(cleaned)} cleaned training rows: {perf_counter() - start:.2f}s",
             flush=True,
         )
-    return PricePredictor(winner, model)
+        review = fit_offer_review(cleaned, training, winner)
+    return PricePredictor(winner, model, review)
 
 
 def prepare_for_prediction(rows: list[Dialogue]) -> list[PreparedDialogue]:
