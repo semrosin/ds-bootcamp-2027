@@ -1,0 +1,119 @@
+"""Find price candidates without changing the text of the buyer's messages."""
+
+import re
+
+from src.domain import Candidate, Message
+
+from .amounts import (
+    EXCLUDE_AFTER,
+    HORIZONTAL,
+    comparable_range_values,
+    find_amounts,
+)
+
+RANGE = re.compile(rf"{HORIZONTAL}*(?:[-–—…]|\.\.\.|до){HORIZONTAL}*", re.IGNORECASE)
+CLAUSE_BOUNDARY = re.compile(r"[!?;\r\n]|[.,](?!\d)")
+OFFER_BEFORE = re.compile(
+    r"(?:\b(?:за|до|дам|даю|могу|предложу|предлагаю|заплачу|есть)\s*[:=]?\s*"
+    r"|\b(?:бюджет\w*|максимум\w*|потолок|договоримся|готов\w*|рассчитываю|могу предложить"
+    r"|не\s+(?:больше|более|дороже|выше))"
+    r"\s*(?:у меня|в районе|на|до|за|только|не больше|купить|заплатить)?\s*[:=]?\s*)$",
+    re.IGNORECASE,
+)
+OFFER_AFTER = re.compile(
+    r"^\s*(?:с доставкой\s+|сегодня\s+|завтра\s+|не\s+)?"
+    r"(?:забер\w*|забирать|забрать|возьм\w*|взять|куп\w*|отдад\w*|отдать|уступ\w*"
+    r"|продад\w*|продать|соглас\w*|устро\w*|готов\w*|могу|норм\w*|подойд\w*|можно|предлага\w*)\b",
+    re.IGNORECASE,
+)
+MARKET = re.compile(r"торг|цен[ауеыой]|дешевле|дорого|отдам|уступ|бюджет", re.IGNORECASE)
+EXCLUDE_BEFORE = re.compile(
+    r"\b(?:скидк\w*|доставк\w*|доплат\w*|предоплат\w*|залог\w*|комисси\w*|пробег\w*)"
+    r"(?:\s+(?:в|на|за|до|будет|стоит|рублей|составит))?\s*[:=]?\s*$",
+    re.IGNORECASE,
+)
+WITH_DELIVERY = re.compile(r"\bс\s+доставк(?:ой|ою)\s+за\s*$", re.IGNORECASE)
+REJECT_BEFORE = re.compile(
+    r"\bне\s+(?:куплю|покупаю|возьму|заберу|буду\s+(?:покупать|брать)|"
+    r"(?:готова?|могу)(?:\s+(?:покупать|купить|платить|заплатить|брать))?)\s+(?:за|по)\s*$",
+    re.IGNORECASE,
+)
+REJECT_AFTER = re.compile(
+    r"^\s*(?:дорого|не\s+(?:готова?|могу|возьму|надо|подойд\w*))\b", re.IGNORECASE
+)
+
+
+def message_candidates(
+    text: str, message: int, market_before: bool, include_words: bool
+) -> list[Candidate]:
+    amounts = find_amounts(text, include_words)
+    candidates = []
+    index = 0
+    while index < len(amounts):
+        amount = amounts[index]
+        context_start, context_end = amount.start, amount.end
+        value = amount.value
+        is_range = False
+        if index + 1 < len(amounts):
+            next_amount = amounts[index + 1]
+            if RANGE.fullmatch(text[amount.end : next_amount.start]):
+                left, right = comparable_range_values(amount, next_amount)
+                context_end = next_amount.end
+                if right >= left:
+                    amount, value = next_amount, right
+                else:
+                    value = left
+                is_range = True
+                index += 1
+        index += 1
+
+        before = CLAUSE_BOUNDARY.split(text[max(0, context_start - 90) : context_start])[-1]
+        after = CLAUSE_BOUNDARY.split(text[context_end : context_end + 90], maxsplit=1)[0]
+        before = before.strip().lower()
+        after = after.strip().lower()
+        standalone = not before.strip(" :–-=") and not after.strip(" :–-=")
+        offer_before = bool(OFFER_BEFORE.search(before)) or (
+            is_range and (before == "от" or before.endswith(" от"))
+        )
+        offer_after = bool(OFFER_AFTER.match(after))
+        non_price_subject = EXCLUDE_BEFORE.search(before) and not WITH_DELIVERY.search(before)
+        excluded = bool(
+            non_price_subject
+            or EXCLUDE_AFTER.match(after)
+            or REJECT_BEFORE.search(before)
+            or REJECT_AFTER.match(after)
+        )
+        candidates.extend(
+            Candidate(
+                message,
+                amount.start,
+                end,
+                text[amount.start : end],
+                value,
+                amount.kind,
+                amount.unit,
+                before,
+                after,
+                offer_before,
+                offer_after,
+                market_before,
+                standalone,
+                excluded,
+                end == amount.end,
+                is_range,
+            )
+            for end in amount.ends
+        )
+    return candidates
+
+
+def extract_candidates(
+    messages: tuple[Message, ...], *, include_words: bool = True
+) -> list[Candidate]:
+    candidates = []
+    market_before = False
+    for index, message in enumerate(messages):
+        if not message.side:
+            candidates.extend(message_candidates(message.text, index, market_before, include_words))
+        market_before = bool(MARKET.search(message.text))
+    return candidates
