@@ -50,11 +50,12 @@ def amount_context(item, candidate):
 
 
 class CandidateContextModel:
-    def __init__(self):
+    def __init__(self, *, compare_offers=False):
         self.encoder = DictVectorizer()
         self.current = TfidfVectorizer(ngram_range=(1, 2), min_df=2)
         self.seller = TfidfVectorizer(ngram_range=(1, 2), min_df=2)
         self.chars = TfidfVectorizer(analyzer="char", ngram_range=(3, 5), min_df=3)
+        self.opponent = TfidfVectorizer(ngram_range=(1, 2), min_df=2) if compare_offers else None
         self.classifier = LogisticRegression(alpha=1, max_iter=500)
 
     def design(self, rows, fitting):
@@ -64,6 +65,8 @@ class CandidateContextModel:
             (self.seller, [row.seller for row in rows]),
             (self.chars, [row.current for row in rows]),
         )
+        if self.opponent is not None:
+            columns += ((self.opponent, [row.opponent for row in rows]),)
         return feature_matrix(columns, fitting=fitting)
 
     def fit(self, rows):

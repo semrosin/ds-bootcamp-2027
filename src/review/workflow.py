@@ -12,6 +12,7 @@ from src.modeling.ensemble import Ensemble
 from src.modeling.features import PreparedDialogue
 from src.modeling.selection import Trial
 
+from .comparison import fit_later_offer, prefer_later_offer
 from .context import CandidateContextModel
 from .recovery import fit_delivery, fit_recovery, recover_predictions, verify_delivery
 from .verification import Verifier, verification_examples, verify_predictions
@@ -24,6 +25,7 @@ class OfferReview:
     verifier: Verifier | None
     recovery: Pipeline | None
     delivery: CandidateContextModel | None
+    later_offer: CandidateContextModel | None = None
 
     def apply(self, predictions, items, scores, thresholds, margin):
         if self.verifier is not None:
@@ -35,6 +37,10 @@ class OfferReview:
             if self.delivery is not None:
                 recovered = verify_delivery(self.delivery, predictions, recovered, items, scores)
             predictions = recovered
+        if self.later_offer is not None:
+            predictions = prefer_later_offer(
+                self.later_offer, predictions, items, scores, thresholds, margin
+            )
         return predictions
 
 
@@ -70,4 +76,5 @@ def fit_offer_review(
         verifier,
         recovery,
         delivery,
+        fit_later_offer(items, pooled, winner.thresholds, winner.score_margin),
     )
