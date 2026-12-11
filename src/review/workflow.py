@@ -4,12 +4,15 @@ from collections import defaultdict
 from dataclasses import dataclass
 from statistics import mean
 
+from sklearn.pipeline import Pipeline
+
 from src.data.splits import training_folds
 from src.domain import Dialogue
 from src.modeling.ensemble import Ensemble
 from src.modeling.features import PreparedDialogue
 from src.modeling.selection import Trial
 
+from .recovery import fit_recovery, recover_predictions
 from .verification import Verifier, verification_examples, verify_predictions
 
 SEEDS = (42, 137, 1729, 2027, 7331)
@@ -18,12 +21,15 @@ SEEDS = (42, 137, 1729, 2027, 7331)
 @dataclass(frozen=True)
 class OfferReview:
     verifier: Verifier | None
+    recovery: Pipeline | None
 
     def apply(self, predictions, items, scores, thresholds, margin):
         if self.verifier is not None:
             predictions = verify_predictions(
                 self.verifier, predictions, items, scores, thresholds, margin
             )
+        if self.recovery is not None:
+            predictions = recover_predictions(self.recovery, predictions, items, scores)
         return predictions
 
 
@@ -53,6 +59,8 @@ def fit_offer_review(
         items, pooled, winner.thresholds, winner.score_margin, training=True
     )
     verifier = Verifier().fit(training) if {row.target for row in training} == {0, 1} else None
+    recovery = fit_recovery(items, pooled)
     return OfferReview(
         verifier,
+        recovery,
     )
