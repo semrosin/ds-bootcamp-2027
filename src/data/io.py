@@ -69,3 +69,17 @@ def write_submission(path: Path, test: list[Dialogue], predictions: dict[str, st
         temporary.replace(path)
     finally:
         temporary.unlink(missing_ok=True)
+
+
+def load_datasets(
+    data_dir: Path, output: Path
+) -> tuple[list[Dialogue], list[Dialogue], list[Dialogue]]:
+    train_path, val_path, test_path = (
+        data_dir / f"{name}.csv" for name in ("train", "val", "test")
+    )
+    if output.resolve() in {path.resolve() for path in (train_path, val_path, test_path)}:
+        raise ValueError("Output must be different from the three input CSV files")
+    train = load_dialogues(train_path, labeled=True, unique_ids=False)
+    validation = load_dialogues(val_path, labeled=True)
+    test = load_dialogues(test_path, labeled=False)
+    return train, validation, test
