@@ -12,7 +12,8 @@ from src.modeling.ensemble import Ensemble
 from src.modeling.features import PreparedDialogue
 from src.modeling.selection import Trial
 
-from .recovery import fit_recovery, recover_predictions
+from .context import CandidateContextModel
+from .recovery import fit_delivery, fit_recovery, recover_predictions, verify_delivery
 from .verification import Verifier, verification_examples, verify_predictions
 
 SEEDS = (42, 137, 1729, 2027, 7331)
@@ -22,6 +23,7 @@ SEEDS = (42, 137, 1729, 2027, 7331)
 class OfferReview:
     verifier: Verifier | None
     recovery: Pipeline | None
+    delivery: CandidateContextModel | None
 
     def apply(self, predictions, items, scores, thresholds, margin):
         if self.verifier is not None:
@@ -29,7 +31,10 @@ class OfferReview:
                 self.verifier, predictions, items, scores, thresholds, margin
             )
         if self.recovery is not None:
-            predictions = recover_predictions(self.recovery, predictions, items, scores)
+            recovered = recover_predictions(self.recovery, predictions, items, scores)
+            if self.delivery is not None:
+                recovered = verify_delivery(self.delivery, predictions, recovered, items, scores)
+            predictions = recovered
         return predictions
 
 
@@ -60,7 +65,9 @@ def fit_offer_review(
     )
     verifier = Verifier().fit(training) if {row.target for row in training} == {0, 1} else None
     recovery = fit_recovery(items, pooled)
+    delivery = fit_delivery(items, pooled) if recovery is not None else None
     return OfferReview(
         verifier,
         recovery,
+        delivery,
     )
