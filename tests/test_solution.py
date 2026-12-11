@@ -6,6 +6,7 @@ from tempfile import TemporaryDirectory
 from src.data.io import write_submission
 from src.data.splits import split_validation_for_audit, training_folds
 from src.domain import Dialogue, Message
+from src.evaluation.metrics import evaluate
 from src.extraction.candidates import extract_candidates
 from src.extraction.ranking import predict_rules, select_price
 
@@ -37,6 +38,26 @@ class SolutionTests(unittest.TestCase):
                 self.assertGreater(len(parts), 1)
                 self.assertTrue(all(parts))
                 self.assertCountEqual([row for part in parts for row in part], rows)
+
+    def test_macro_f1_requires_exact_spelling(self):
+        targets = {
+            "007": "13 тысяч",
+            "008": "NONE",
+            "009": "8.5к",
+            "010": "шесть сотен",
+            "011": "NONE",
+        }
+        predictions = {
+            "007": "13 тысяч",
+            "008": "1 лям",
+            "009": "8,5к",
+            "010": "NONE",
+            "011": "NONE",
+        }
+        rows = [Dialogue(chat_id, "Goods", (), target) for chat_id, target in targets.items()]
+        scores = evaluate(rows, predictions)
+        self.assertAlmostEqual(scores.by_vertical["Goods"].f1, 1 / 3)
+        self.assertAlmostEqual(scores.macro_f1, 1 / 12)
 
     def test_submission_preserves_ids_and_quotes_commas(self):
         rows = [
