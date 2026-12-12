@@ -16,12 +16,9 @@ data/
 Команды выполняются в PowerShell из корня проекта.
 
 ```powershell
-py -3.14 -m venv .venv
-.\.venv\Scripts\python.exe -m pip install -r requirements.txt
-.\.venv\Scripts\python.exe solve.py --data-dir data --output answer.csv
+pip install -r requirements.txt
+python solve.py --data-dir data --output answer.csv
 ```
-
-Обучение проходит на CPU. В консоли выводятся метрики. В корне проекта создаётся `answer.csv` с заголовком `chat_id,target_price` и 3 349 ответами.
 
 ## Проверка качества
 
